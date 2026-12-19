@@ -1,4 +1,4 @@
-﻿package com.davlat.schedulewidget
+package com.davlat.schedulewidget
 
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -59,6 +59,17 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         am.set(AlarmManager.RTC, nextMin, pi)
     }
 
+    private fun formatCountdown(totalMin: Int): String {
+        val days = totalMin / (24 * 60)
+        val hours = (totalMin % (24 * 60)) / 60
+        val mins = totalMin % 60
+        return when {
+            days > 0 -> "${days}д ${hours}ч ${mins}м"
+            hours > 0 -> "${hours}ч ${mins}м"
+            else -> "$mins мин"
+        }
+    }
+
     private fun updateWidget(context: Context, manager: AppWidgetManager, id: Int) {
         val views = RemoteViews(context.packageName, R.layout.widget_schedule)
         val cal = Calendar.getInstance()
@@ -73,72 +84,114 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         )
         views.setOnClickPendingIntent(R.id.widget_root, clickPi)
 
-        if (lessons == null) {
-            views.setTextViewText(R.id.tv_badge, "ВЫХОДНОЙ")
-            views.setTextColor(R.id.tv_badge, Color.parseColor("#94A3B8"))
-            views.setTextViewText(R.id.tv_title, "Уроков нет")
-            views.setTextViewText(R.id.tv_timer, "Отдых")
-            views.setTextColor(R.id.tv_timer, Color.parseColor("#94A3B8"))
-            views.setTextViewText(R.id.tv_next, "Следующий: Пн, 1. Классный час (08:00)")
-        } else {
-            var badge = "УРОКИ ОКОНЧЕНЫ"
-            var badgeColor = "#94A3B8"
-            var title = "На сегодня всё"
-            var timer = "✓"
-            var timerColor = "#94A3B8"
-            val nextDow = if (dow == Calendar.FRIDAY) Calendar.MONDAY else dow + 1
-            val nextDayFirst = schedule[nextDow]?.firstOrNull() ?: "Классный час"
-            var next = "Завтра 1. $nextDayFirst (08:00)"
+        when (dow) {
+            Calendar.SATURDAY -> {
+                val minsToMon = (24 * 60 - nowMin) + 24 * 60 + (8 * 60)
+                views.setTextViewText(R.id.tv_badge, "СУББОТА • ВЫХОДНОЙ")
+                views.setTextColor(R.id.tv_badge, Color.parseColor("#A78BFA"))
+                views.setTextViewText(R.id.tv_title, "Сидим дома, чилим 😎")
+                views.setTextViewText(R.id.tv_timer, "До Пн: ${formatCountdown(minsToMon)}")
+                views.setTextColor(R.id.tv_timer, Color.parseColor("#C4B5FD"))
+                views.setTextViewText(R.id.tv_next, "В Пн 1-й урок: Классный час (08:00)")
+            }
+            Calendar.SUNDAY -> {
+                val minsToMon = (24 * 60 - nowMin) + (8 * 60)
+                views.setTextViewText(R.id.tv_badge, "ВОСКРЕСЕНЬЕ • ВЫХОДНОЙ")
+                views.setTextColor(R.id.tv_badge, Color.parseColor("#FBBF24"))
+                views.setTextViewText(R.id.tv_title, "Чилим, но завтра уроки!")
+                views.setTextViewText(R.id.tv_timer, "До школы: ${formatCountdown(minsToMon)}")
+                views.setTextColor(R.id.tv_timer, Color.parseColor("#FDE047"))
+                views.setTextViewText(R.id.tv_next, "Завтра в 08:00: Классный час")
+            }
+            else -> {
+                val todayLessons = lessons!!
+                val activeBells = bells.take(todayLessons.size)
+                val endOfDay = activeBells.last().endMin
+                val nextDow = if (dow == Calendar.FRIDAY) Calendar.MONDAY else dow + 1
+                val nextDayFirst = schedule[nextDow]?.firstOrNull() ?: "Классный час"
 
-            var found = false
-            for (i in bells.indices) {
-                val b = bells[i]
-                if (nowMin in b.startMin until b.endMin) {
-                    badge = "${b.n}-Й УРОК СЕЙЧАС"
-                    badgeColor = "#38BDF8"
-                    title = lessons[i]
-                    timer = "До конца: ${b.endMin - nowMin} мин"
-                    timerColor = "#38BDF8"
-                    next = if (i + 1 < bells.size) {
-                        val untilNext = bells[i + 1].startMin - nowMin
-                        "Следующий: ${lessons[i + 1]} через $untilNext мин (${bells[i + 1].s})"
-                    } else {
-                        "Это последний урок на сегодня!"
-                    }
+                var badge = "ВСЁ, ДОМОЙ! 🏠"
+                var badgeColor = "#4ADE80"
+                var title = if (dow == Calendar.FRIDAY) "Пятница — отдых!" else "Уроки закончились"
+                var timer = "До дома в ${activeBells.last().e} ✓"
+                var timerColor = "#4ADE80"
+                var next = if (dow == Calendar.FRIDAY) {
+                    "До Пн: ${formatCountdown((24 * 60 - nowMin) + 2 * 24 * 60 + 8 * 60)} • 1. $nextDayFirst"
+                } else {
+                    "Завтра в 08:00: 1. $nextDayFirst (через ${formatCountdown((24 * 60 - nowMin) + 8 * 60)})"
+                }
+
+                var found = false
+
+                // 07:00 - 07:50: сборы и дорога в школу
+                if (nowMin in (7 * 60)..(7 * 60 + 50)) {
+                    badge = "СБОРЫ В ШКОЛУ 🔥"
+                    badgeColor = "#FB923C"
+                    title = "На уроки быстро!"
+                    timer = "До звонка: ${8 * 60 - nowMin} мин"
+                    timerColor = "#FDBA74"
+                    next = "1-й урок: ${todayLessons[0]} (08:00) • домой в ${activeBells.last().e}"
                     found = true
-                    break
+                } else if (nowMin in (7 * 60 + 51) until 8 * 60) {
+                    badge = "ПОЧТИ НАЧАЛО ⚡"
+                    badgeColor = "#F43F5E"
+                    title = "Сейчас 1-й урок!"
+                    timer = "Через ${8 * 60 - nowMin} мин"
+                    timerColor = "#FDA4AF"
+                    next = "1. ${todayLessons[0]} (до ${activeBells[0].e})"
+                    found = true
+                } else if (nowMin < 7 * 60) {
+                    badge = "УТРО ДО ШКОЛЫ"
+                    badgeColor = "#38BDF8"
+                    title = "Пока отдыхаем"
+                    timer = "До уроков: ${formatCountdown(8 * 60 - nowMin)}"
+                    timerColor = "#7DD3FC"
+                    next = "В 08:00: 1. ${todayLessons[0]}"
+                    found = true
                 }
-                if (i + 1 < bells.size) {
-                    val ns = bells[i + 1].startMin
-                    if (nowMin in b.endMin until ns) {
-                        val untilNext = ns - nowMin
-                        badge = "ПЕРЕМЕНА (${ns - b.endMin} МИН)"
-                        badgeColor = "#4ADE80"
-                        title = "Отдых"
-                        timer = "Через $untilNext мин"
-                        timerColor = "#4ADE80"
-                        next = "Следующий: ${bells[i + 1].n}. ${lessons[i + 1]} (${bells[i + 1].s})"
-                        found = true
-                        break
+
+                if (!found) {
+                    for (i in activeBells.indices) {
+                        val b = activeBells[i]
+                        if (nowMin in b.startMin until b.endMin) {
+                            badge = "${b.n}-Й УРОК СЕЙЧАС"
+                            badgeColor = "#38BDF8"
+                            title = todayLessons[i]
+                            timer = "Осталось: ${b.endMin - nowMin} мин"
+                            timerColor = "#7DD3FC"
+                            next = if (i + 1 < activeBells.size) {
+                                val untilNext = activeBells[i + 1].startMin - nowMin
+                                "Дальше: ${todayLessons[i + 1]} через $untilNext мин • домой в ${activeBells.last().e}"
+                            } else {
+                                "Последний урок! Домой в ${b.e} 🎉"
+                            }
+                            found = true
+                            break
+                        }
+                        if (i + 1 < activeBells.size) {
+                            val ns = activeBells[i + 1].startMin
+                            if (nowMin in b.endMin until ns) {
+                                val untilNext = ns - nowMin
+                                badge = "ПЕРЕМЕНА (${ns - b.endMin} МИН)"
+                                badgeColor = "#4ADE80"
+                                title = "Чилим до звонка"
+                                timer = "Через $untilNext мин"
+                                timerColor = "#86EFAC"
+                                next = "Дальше: ${activeBells[i + 1].n}. ${todayLessons[i + 1]} (${activeBells[i + 1].s})"
+                                found = true
+                                break
+                            }
+                        }
                     }
                 }
-            }
-            if (!found && nowMin < bells.first().startMin) {
-                val left = bells.first().startMin - nowMin
-                badge = "ДО УРОКОВ"
-                badgeColor = "#FB923C"
-                title = "1. ${lessons[0]}"
-                timer = "Через $left мин"
-                timerColor = "#FB923C"
-                next = "Начало в 08:00"
-            }
 
-            views.setTextViewText(R.id.tv_badge, badge)
-            views.setTextColor(R.id.tv_badge, Color.parseColor(badgeColor))
-            views.setTextViewText(R.id.tv_title, title)
-            views.setTextViewText(R.id.tv_timer, timer)
-            views.setTextColor(R.id.tv_timer, Color.parseColor(timerColor))
-            views.setTextViewText(R.id.tv_next, next)
+                views.setTextViewText(R.id.tv_badge, badge)
+                views.setTextColor(R.id.tv_badge, Color.parseColor(badgeColor))
+                views.setTextViewText(R.id.tv_title, title)
+                views.setTextViewText(R.id.tv_timer, timer)
+                views.setTextColor(R.id.tv_timer, Color.parseColor(timerColor))
+                views.setTextViewText(R.id.tv_next, next)
+            }
         }
 
         manager.updateAppWidget(id, views)
