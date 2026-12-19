@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.SystemClock
 import android.widget.RemoteViews
 import java.util.Calendar
 
@@ -59,15 +60,23 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         am.set(AlarmManager.RTC, nextMin, pi)
     }
 
-    private fun formatCountdown(totalMin: Int): String {
-        val days = totalMin / (24 * 60)
-        val hours = (totalMin % (24 * 60)) / 60
-        val mins = totalMin % 60
-        return when {
-            days > 0 -> "${days}д ${hours}ч ${mins}м"
-            hours > 0 -> "${hours}ч ${mins}м"
-            else -> "$mins мин"
+    private fun targetMillisForDayOffset(daysAhead: Int, hour: Int, minute: Int): Long {
+        val target = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, daysAhead)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }
+        return target.timeInMillis
+    }
+
+    private fun startCountdown(views: RemoteViews, targetWallMs: Long, format: String, colorHex: String) {
+        val remainMs = (targetWallMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        val base = SystemClock.elapsedRealtime() + remainMs
+        views.setTextColor(R.id.tv_timer, Color.parseColor(colorHex))
+        views.setChronometerCountDown(R.id.tv_timer, true)
+        views.setChronometer(R.id.tv_timer, base, format, true)
     }
 
     private fun updateWidget(context: Context, manager: AppWidgetManager, id: Int) {
@@ -86,57 +95,57 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
 
         when (dow) {
             Calendar.SATURDAY -> {
-                val minsToMon = (24 * 60 - nowMin) + 24 * 60 + (8 * 60)
+                val targetMs = targetMillisForDayOffset(2, 8, 0)
                 views.setTextViewText(R.id.tv_badge, "СУББОТА • ВЫХОДНОЙ")
-                views.setTextColor(R.id.tv_badge, Color.parseColor("#A78BFA"))
+                views.setTextColor(R.id.tv_badge, Color.parseColor("#C4B5FD"))
                 views.setTextViewText(R.id.tv_title, "Сидим дома, чилим 😎")
-                views.setTextViewText(R.id.tv_timer, "До Пн: ${formatCountdown(minsToMon)}")
-                views.setTextColor(R.id.tv_timer, Color.parseColor("#C4B5FD"))
+                startCountdown(views, targetMs, "До Пн: %s", "#E9D5FF")
                 views.setTextViewText(R.id.tv_next, "В Пн 1-й урок: Классный час (08:00)")
             }
             Calendar.SUNDAY -> {
-                val minsToMon = (24 * 60 - nowMin) + (8 * 60)
+                val targetMs = targetMillisForDayOffset(1, 8, 0)
                 views.setTextViewText(R.id.tv_badge, "ВОСКРЕСЕНЬЕ • ВЫХОДНОЙ")
-                views.setTextColor(R.id.tv_badge, Color.parseColor("#FBBF24"))
+                views.setTextColor(R.id.tv_badge, Color.parseColor("#FDE047"))
                 views.setTextViewText(R.id.tv_title, "Чилим, но завтра уроки!")
-                views.setTextViewText(R.id.tv_timer, "До школы: ${formatCountdown(minsToMon)}")
-                views.setTextColor(R.id.tv_timer, Color.parseColor("#FDE047"))
+                startCountdown(views, targetMs, "До школы: %s", "#FEF08A")
                 views.setTextViewText(R.id.tv_next, "Завтра в 08:00: Классный час")
             }
             else -> {
                 val todayLessons = lessons!!
                 val activeBells = bells.take(todayLessons.size)
-                val endOfDay = activeBells.last().endMin
                 val nextDow = if (dow == Calendar.FRIDAY) Calendar.MONDAY else dow + 1
                 val nextDayFirst = schedule[nextDow]?.firstOrNull() ?: "Классный час"
+                val daysToNext = if (dow == Calendar.FRIDAY) 3 else 1
 
                 var badge = "ВСЁ, ДОМОЙ! 🏠"
                 var badgeColor = "#4ADE80"
                 var title = if (dow == Calendar.FRIDAY) "Пятница — отдых!" else "Уроки закончились"
-                var timer = "До дома в ${activeBells.last().e} ✓"
-                var timerColor = "#4ADE80"
+                var targetMs = targetMillisForDayOffset(daysToNext, 8, 0)
+                var timerFormat = if (dow == Calendar.FRIDAY) "До Пн: %s" else "До завтра: %s"
+                var timerColor = "#86EFAC"
                 var next = if (dow == Calendar.FRIDAY) {
-                    "До Пн: ${formatCountdown((24 * 60 - nowMin) + 2 * 24 * 60 + 8 * 60)} • 1. $nextDayFirst"
+                    "В Пн 1-й урок: $nextDayFirst (08:00)"
                 } else {
-                    "Завтра в 08:00: 1. $nextDayFirst (через ${formatCountdown((24 * 60 - nowMin) + 8 * 60)})"
+                    "Завтра в 08:00: 1. $nextDayFirst"
                 }
 
                 var found = false
 
-                // 07:00 - 07:50: сборы и дорога в школу
                 if (nowMin in (7 * 60)..(7 * 60 + 50)) {
                     badge = "СБОРЫ В ШКОЛУ 🔥"
                     badgeColor = "#FB923C"
                     title = "На уроки быстро!"
-                    timer = "До звонка: ${8 * 60 - nowMin} мин"
+                    targetMs = targetMillisForDayOffset(0, 8, 0)
+                    timerFormat = "%s"
                     timerColor = "#FDBA74"
-                    next = "1-й урок: ${todayLessons[0]} (08:00) • домой в ${activeBells.last().e}"
+                    next = "1. ${todayLessons[0]} (08:00) • домой в ${activeBells.last().e}"
                     found = true
                 } else if (nowMin in (7 * 60 + 51) until 8 * 60) {
                     badge = "ПОЧТИ НАЧАЛО ⚡"
                     badgeColor = "#F43F5E"
                     title = "Сейчас 1-й урок!"
-                    timer = "Через ${8 * 60 - nowMin} мин"
+                    targetMs = targetMillisForDayOffset(0, 8, 0)
+                    timerFormat = "%s"
                     timerColor = "#FDA4AF"
                     next = "1. ${todayLessons[0]} (до ${activeBells[0].e})"
                     found = true
@@ -144,7 +153,8 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                     badge = "УТРО ДО ШКОЛЫ"
                     badgeColor = "#38BDF8"
                     title = "Пока отдыхаем"
-                    timer = "До уроков: ${formatCountdown(8 * 60 - nowMin)}"
+                    targetMs = targetMillisForDayOffset(0, 8, 0)
+                    timerFormat = "%s"
                     timerColor = "#7DD3FC"
                     next = "В 08:00: 1. ${todayLessons[0]}"
                     found = true
@@ -157,11 +167,11 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                             badge = "${b.n}-Й УРОК СЕЙЧАС"
                             badgeColor = "#38BDF8"
                             title = todayLessons[i]
-                            timer = "Осталось: ${b.endMin - nowMin} мин"
+                            targetMs = targetMillisForDayOffset(0, b.endMin / 60, b.endMin % 60)
+                            timerFormat = "%s"
                             timerColor = "#7DD3FC"
                             next = if (i + 1 < activeBells.size) {
-                                val untilNext = activeBells[i + 1].startMin - nowMin
-                                "Дальше: ${todayLessons[i + 1]} через $untilNext мин • домой в ${activeBells.last().e}"
+                                "Дальше: ${todayLessons[i + 1]} (${activeBells[i + 1].s}) • домой в ${activeBells.last().e}"
                             } else {
                                 "Последний урок! Домой в ${b.e} 🎉"
                             }
@@ -171,11 +181,11 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                         if (i + 1 < activeBells.size) {
                             val ns = activeBells[i + 1].startMin
                             if (nowMin in b.endMin until ns) {
-                                val untilNext = ns - nowMin
                                 badge = "ПЕРЕМЕНА (${ns - b.endMin} МИН)"
                                 badgeColor = "#4ADE80"
                                 title = "Чилим до звонка"
-                                timer = "Через $untilNext мин"
+                                targetMs = targetMillisForDayOffset(0, ns / 60, ns % 60)
+                                timerFormat = "%s"
                                 timerColor = "#86EFAC"
                                 next = "Дальше: ${activeBells[i + 1].n}. ${todayLessons[i + 1]} (${activeBells[i + 1].s})"
                                 found = true
@@ -188,8 +198,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.tv_badge, badge)
                 views.setTextColor(R.id.tv_badge, Color.parseColor(badgeColor))
                 views.setTextViewText(R.id.tv_title, title)
-                views.setTextViewText(R.id.tv_timer, timer)
-                views.setTextColor(R.id.tv_timer, Color.parseColor(timerColor))
+                startCountdown(views, targetMs, timerFormat, timerColor)
                 views.setTextViewText(R.id.tv_next, next)
             }
         }
